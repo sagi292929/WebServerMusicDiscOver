@@ -112,21 +112,127 @@ Prisma CLI and migration files are retained in the runtime image.
 
 ## Docker Compose
 
-Install Docker with the Compose plugin. Copy `.env.example` to `.env` if you
-have not already done so, and set a unique `JWT_SECRET` of at least 32 bytes.
-Then run:
+### Prerequisites
+
+- Install [Git](https://git-scm.com/install/) to clone the repository.
+- Install Docker with the `docker compose` plugin (Compose v2 or a compatible
+  newer release). The Docker engine must be running and able to run Linux
+  containers. You do not need to install Node.js, SQLite, Elasticsearch, or
+  Kibana on the host for the Compose setup.
+- Allow enough free disk space, CPU, and memory for the image downloads, build,
+  Elasticsearch, Kibana, and the API. Elasticsearch's JVM heap is configured
+  at 512 MB; the complete stack needs additional memory. Docker Desktop's
+  system requirements are a starting point, not a guarantee of capacity for
+  this stack. If containers run out of memory, increase Docker's available
+  resources or free host memory.
+- Internet access is needed to clone the repository, download images, and
+  install dependencies during the build. Host ports 4000, 9200, and 5601 must
+  be available unless overridden below.
+
+**Windows:** Enable hardware virtualization in BIOS/UEFI if necessary, then
+install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) and
+[Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/).
+For WSL installation, run `wsl --install` in an administrator PowerShell and
+restart when prompted; complete the Linux distribution setup if prompted.
+Start Docker Desktop, choose the WSL 2 backend, and wait for the engine to
+start. Use Linux containers. Docker commands work in Windows PowerShell without
+enabling integration for a particular WSL distribution. To run Docker commands
+inside Ubuntu or another WSL distribution, enable it under Docker Desktop's
+**Settings > Resources > WSL Integration**. See the
+[Docker WSL guide](https://docs.docker.com/desktop/features/wsl/) for details.
+
+**macOS:** Install and start [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/)
+using the installer for your Mac's processor.
+
+**Linux:** Install and start [Docker Engine](https://docs.docker.com/engine/install/)
+and the [Compose plugin](https://docs.docker.com/compose/install/linux/), or
+use Docker Desktop for Linux. Follow Docker's instructions for your distribution
+and daemon permissions. Elasticsearch may require host settings such as
+`vm.max_map_count`; consult the
+[Elasticsearch Docker documentation](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-prod)
+if it reports a bootstrap check failure.
+
+Check that the engine is reachable and Compose is installed:
+
+```sh
+docker info
+docker compose version
+```
+
+`docker info` should show server details without an error. On Windows or macOS,
+an open Docker Desktop window does not necessarily mean its engine has finished
+starting.
+
+### Clone and configure
+
+Run these commands in Windows PowerShell or a macOS/Linux terminal:
+
+```sh
+git clone https://github.com/sagi292929/WebServerMusicDiscOver.git
+cd WebServerMusicDiscOver
+```
+
+Copy `.env.example` to `.env` if `.env` does not already exist. In Windows
+PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+On macOS/Linux:
+
+```sh
+cp .env.example .env
+```
+
+Generate a unique secret without installing Node.js on the host:
+
+```sh
+docker run --rm --entrypoint node node:24-slim -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Edit `.env` in a text editor and set `JWT_SECRET` to the generated value. It
+must be at least 32 UTF-8 bytes. Keep it private and do not commit `.env`;
+changing it invalidates existing tokens. The remaining example settings can be
+left at their defaults for this stack. Process environment variables take
+precedence over values in `.env`.
+
+### Start and verify
+
+From the repository directory, run:
 
 ```sh
 docker compose up --build -d
-docker compose logs -f api
+docker compose ps -a
+docker compose logs --tail 100 api
 ```
+
+The first run downloads images and builds the API, which can take several
+minutes. Compose waits for Elasticsearch to be healthy before starting the API;
+the API validates configuration, applies migrations, and indexes SQLite data
+before it listens. `Started` or `Up` alone does not mean the API is ready:
+check its logs for `Server ready`. Kibana can take additional time to start.
 
 The API is available at `http://localhost:4000/graphql`, Elasticsearch at
 `http://localhost:9200`, and Kibana at `http://localhost:5601` by default.
+To check GraphQL, run this in Windows PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri http://localhost:4000/graphql -Method Post -ContentType 'application/json' -Body '{"query":"{ __typename }"}'
+```
+
+Or, on macOS/Linux:
+
+```sh
+curl -sS -X POST http://localhost:4000/graphql -H 'Content-Type: application/json' -d '{"query":"{ __typename }"}'
+```
+
+The response should contain `data.__typename` with the value `Query`.
 Set `API_HOST_PORT`, `ELASTICSEARCH_HOST_PORT`, or `KIBANA_HOST_PORT` in `.env`
-to change the corresponding host port without changing the container port.
-All published ports bind to the local machine only. Kibana can take additional
-time to start after Elasticsearch is healthy.
+to change the corresponding host port without changing the container port; use
+the chosen API port in the URL and verification command. Re-run
+`docker compose up -d` after changing Compose settings. All published ports
+bind to the local machine only.
 
 Compose runs Elasticsearch and Kibana 9.5.1 to match the 9.x Elasticsearch
 client. Elasticsearch security is disabled in this stack, and the API connects
@@ -135,6 +241,21 @@ stack to an untrusted network. Compose uses its own container-specific database
 and Elasticsearch URLs and does not forward the local `.env` Elasticsearch
 credentials. The four index-name variables and `JWT_SECRET` are forwarded.
 The frontend is maintained separately and is not included in this stack.
+
+On a fresh volume, the migration files create the SQLite schema **and seed
+music data**, which the API indexes on startup. Search results therefore do not
+depend on copying a local `.db` file. Compose uses its own database and
+Elasticsearch volumes, not any existing host database or Elasticsearch data.
+For an existing SQLite database, see the backup, migration-history, and
+index-isolation guidance in [Elasticsearch initialization](#elasticsearch-initialization)
+before configuring or importing it.
+
+If a service exits or fails to start, inspect `docker compose ps -a` and
+`docker compose logs --tail 100 <service>` (replace `<service>` with `api`,
+`elasticsearch`, or `kibana`). Check the secret, port conflicts, Docker
+resources, and Elasticsearch bootstrap errors. The Elasticsearch healthcheck
+uses `curl` inside the Elasticsearch image; if the image or version changes,
+verify that tool is available and inspect the healthcheck output.
 
 SQLite and Elasticsearch data persist in the `sqlite_data` and `es_data`
 named volumes. `docker compose down` stops and removes the containers but
