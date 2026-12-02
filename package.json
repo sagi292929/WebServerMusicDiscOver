@@ -7,7 +7,10 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "start:prepared": "node dist/scripts/check-config.js && prisma migrate deploy && node dist/scripts/reindex.js && node dist/index.js",
+    "search:reindex": "node dist/scripts/reindex.js",
+    "admin:promote": "node dist/scripts/promote-admin.js",
+    "test": "npm run build && node --test tests/*.test.cjs",
     "postinstall": "prisma generate && (prisma skills sync || exit 0)"
   },
   "private": true,

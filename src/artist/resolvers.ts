@@ -8,6 +8,7 @@ import { ES_ARTIST_INDEX } from "./const";
 
 type ArtistSource = {
   es_id: string;
+  sqlite_id?: number;
   name: string;
   born_in?: string;
   former_bands?: string[];
@@ -16,11 +17,12 @@ type ArtistSource = {
 async function findArtists(name: string, limit: number): Promise<ArtistSource[]> {
   const escapedName = escapeWildcardSearchInput(name);
   const query = {
-    wildcard: {
-      name: {
-        value: `*${escapedName}*`,
-        case_insensitive: true,
-      },
+    bool: {
+      should: [
+        { wildcard: { "name.keyword": { value: `*${escapedName}*`, case_insensitive: true } } },
+        { wildcard: { name: { value: `*${escapedName}*`, case_insensitive: true } } },
+      ],
+      minimum_should_match: 1,
     },
   };
   console.info("[Elasticsearch] Searching index:", ES_ARTIST_INDEX, {
@@ -51,16 +53,20 @@ export const artistResolvers = {
         },
         include: { band: { select: { name: true } } },
       });
-      const bandNames = new Map(
-        databaseArtists.map((artist) => [artist.es_id, artist.band.name])
-      );
+      const artistsById = new Map(databaseArtists.map((artist) => [artist.Id, artist]));
+      const artistsByEsId = new Map(databaseArtists.map((artist) => [artist.es_id, artist]));
 
-      return artists.map((source) => ({
-        es_id: source.es_id,
-        name: source.name,
-        band_name: bandNames.get(source.es_id) ?? "",
-        born_in: source.born_in,
-      }));
+      return artists.map((source) => {
+        const databaseArtist = source.sqlite_id !== undefined
+          ? artistsById.get(source.sqlite_id)
+          : artistsByEsId.get(source.es_id);
+        return {
+          es_id: source.es_id,
+          name: source.name,
+          band_name: databaseArtist?.es_id === source.es_id ? databaseArtist.band.name : "",
+          born_in: source.born_in,
+        };
+      });
     },
     getAllAboutArtist: async (
       _: unknown,
@@ -71,7 +77,9 @@ export const artistResolvers = {
       return Promise.all(
         artists.map(async (source) => {
           const databaseArtist = await prisma.artist.findFirst({
-            where: { es_id: source.es_id },
+            where: source.sqlite_id !== undefined
+              ? { Id: source.sqlite_id, es_id: source.es_id }
+              : { es_id: source.es_id },
             include: {
               band: true,
               artistInstruments: { include: { instrument: true } },

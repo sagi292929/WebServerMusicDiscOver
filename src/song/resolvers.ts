@@ -19,6 +19,7 @@ type SongSource = {
   es_id: string;
   name: string;
   band_name: string;
+  sqlite_id?: number;
 };
 
 function isSongSource(source: unknown): source is SongSource {
@@ -30,7 +31,9 @@ function isSongSource(source: unknown): source is SongSource {
   return (
     typeof record.es_id === "string" &&
     typeof record.name === "string" &&
-    typeof record.band_name === "string"
+    typeof record.band_name === "string" &&
+    (record.sqlite_id === undefined ||
+      (typeof record.sqlite_id === "number" && Number.isSafeInteger(record.sqlite_id)))
   );
 }
 
@@ -51,12 +54,13 @@ export const songResolvers = {
             { match_phrase: { name: trimmedName } },
             {
               wildcard: {
-                name: {
+                "name.keyword": {
                   value: `*${escapedName}*`,
                   case_insensitive: true,
                 },
               },
             },
+            { wildcard: { name: { value: `*${escapedName}*`, case_insensitive: true } } },
           ],
           minimum_should_match: 1,
         },
@@ -84,6 +88,7 @@ export const songResolvers = {
           es_id: hit._source.es_id,
           name: hit._source.name,
           band_name: hit._source.band_name,
+          sqlite_id: hit._source.sqlite_id,
         }];
       });
       const databaseSongs = await prisma.song.findMany({
@@ -93,11 +98,14 @@ export const songResolvers = {
       const databaseIds = new Map(
         databaseSongs.map(({ Id, es_id }) => [es_id, Id])
       );
+      const databaseEsIds = new Map(databaseSongs.map(({ Id, es_id }) => [Id, es_id]));
 
       return matches
         .map((match) => ({
           ...match,
-          database_id: databaseIds.get(match.es_id) ?? null,
+          database_id: match.sqlite_id !== undefined
+            ? (databaseEsIds.get(match.sqlite_id) === match.es_id ? match.sqlite_id : null)
+            : databaseIds.get(match.es_id) ?? null,
         }))
         .sort((left, right) => {
           const leftPosition = normalizeSearchText(left.name).indexOf(
@@ -126,7 +134,14 @@ export const songResolvers = {
 
       let elasticSong: unknown = null;
       if (databaseSong.es_id) {
-        const query = { match_phrase: { es_id: databaseSong.es_id } };
+        const query = {
+          bool: {
+            filter: [
+              { term: { es_id: databaseSong.es_id } },
+              { term: { sqlite_id: databaseSong.Id } },
+            ],
+          },
+        };
         console.info("[Elasticsearch] Searching index:", ES_SONG_INDEX, {
           query,
         });
@@ -135,7 +150,16 @@ export const songResolvers = {
           size: 1,
           query,
         });
-        elasticSong = result.hits.hits[0]?._source ?? null;
+        if (result.hits.hits[0]) {
+          elasticSong = result.hits.hits[0]._source ?? null;
+        } else {
+          const legacyResult = await elasticsearch.search({
+            index: ES_SONG_INDEX,
+            size: 1,
+            query: { match_phrase: { es_id: databaseSong.es_id } },
+          });
+          elasticSong = legacyResult.hits.hits[0]?._source ?? null;
+        }
       }
 
       return {

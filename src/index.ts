@@ -4,10 +4,11 @@ import { ApolloServer } from "@apollo/server";
 import { expressMiddleware } from "@as-integrations/express5";
 import cors from "cors";
 import { resolvers, typeDefs } from "./graphql";
-import { config } from "./config";
+import { config, validateServerConfig } from "./config";
 import { getRequestUser } from "./user/auth";
 
 async function startServer() {
+  validateServerConfig();
   const app = express();
   const server = new ApolloServer({
     typeDefs,

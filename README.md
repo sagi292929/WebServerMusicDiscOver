@@ -14,7 +14,7 @@ A TypeScript GraphQL API for discovering music. The server combines Elasticsearc
 
 ## Development
 
-Install dependencies:
+Use Node.js 24 and install dependencies:
 
 ```sh
 npm install
@@ -26,9 +26,17 @@ Create a local environment file:
 cp .env.example .env
 ```
 
-Update `.env` before starting the server. `JWT_SECRET` must contain at least 32 bytes. Then start Elasticsearch locally and run:
+Set a unique `JWT_SECRET` in `.env` before starting the server. Generate one with
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+Do not share or commit it. Changing it invalidates existing tokens. Rotate any
+credentials that have been exposed, including Elasticsearch and Google keys.
+
+Start Elasticsearch locally, then initialize the database and search indexes:
 
 ```sh
+npx prisma migrate deploy
+npm run build
+npm run search:reindex
 npm run dev
 ```
 
@@ -43,22 +51,28 @@ npm start
 ```
 
 `npm start` runs the compiled server from `dist/`. Build it first with `npm run build`.
+Alternatively, after building, `npm run start:prepared` validates configuration,
+applies migrations, and initializes search before starting the compiled server.
+Each step must succeed before the next one runs.
 
 ## Environment
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `4000` | HTTP server port |
-| `DATABASE_URL` | `file:./dev.db` | SQLite database location |
-| `JWT_SECRET` | none | Required secret used to sign and verify JWT bearer tokens |
-| `ELASTICSEARCH_NODE` | `http://localhost:9200` | Elasticsearch endpoint |
-| `ELASTICSEARCH_USERNAME` | none | Optional Elasticsearch basic-auth username |
-| `ELASTICSEARCH_PASSWORD` | none | Optional Elasticsearch basic-auth password |
+| `DATABASE_URL` | `file:./dev.db` | SQLite URL used by both Prisma migrations and the API |
+| `JWT_SECRET` | none | Required unique secret of at least 32 UTF-8 bytes; validated at API startup |
+| `ELASTICSEARCH_NODE` | `http://localhost:9200` | Elasticsearch endpoint; use `http://elasticsearch:9200` for a Compose service named `elasticsearch` |
+| `ELASTICSEARCH_USERNAME` | none | Elasticsearch basic-auth username; set together with password or leave both empty |
+| `ELASTICSEARCH_PASSWORD` | none | Elasticsearch basic-auth password; set together with username or leave both empty |
 | `ES_BAND_INDEX` | `music_data_bands` | Elasticsearch band index |
 | `ES_ARTIST_INDEX` | `music_data_artists` | Elasticsearch artist index |
-| `GOOGLE_API_KEY` | none | Optional Google API key |
+| `ES_ALBUM_INDEX` | `music_data_albums` | Elasticsearch album index |
+| `ES_SONG_INDEX` | `music_data_songs` | Elasticsearch song index |
+| `GOOGLE_API_KEY` | none | Optional; currently unused |
 
-Elasticsearch search currently relies on the configured band and artist indexes.
+An environment variable supplied by the process takes precedence over `.env`.
+Use an Elasticsearch version compatible with the installed client.
 
 ## Database
 
@@ -77,6 +91,59 @@ npx prisma generate
 ```
 
 The generated Prisma Client is written to `src/generated/prisma/`. Do not edit it manually.
+
+For a future container setup, set `DATABASE_URL=file:/data/dev.db` for both
+the migration command and the API, and mount persistent writable storage at
+`/data`. Configure `ELASTICSEARCH_NODE` separately as described above; do not
+use container `localhost` for a separate Elasticsearch service. The runtime
+image must retain Prisma CLI, `prisma.config.ts`, the schema and migrations,
+and must run `npm run start:prepared` after Elasticsearch is ready. This
+repository does not yet include a container configuration.
+
+## Elasticsearch initialization
+
+`npm run search:reindex` reads the configured SQLite database, creates the
+four configured indexes if missing, applies their mappings, and upserts
+documents. It can be re-run after database changes. Existing incompatible
+mappings produce an error; use fresh index names or migrate those indexes
+separately. The command does not delete indexes or remove stale documents.
+Use dedicated indexes for SQLite-derived data: reindexing into an existing
+enriched index can create duplicate documents, and updates fields managed by
+the seeder, although unrelated fields on matching documents are preserved.
+
+Bands use their SQLite `es_id` as the document ID. Artists and songs use stable
+SQLite row-based document IDs and retain `es_id` in the document; albums have
+no SQLite Elasticsearch ID, so their document and `es_id` are
+`sqlite-album-<Id>`. These IDs are stable only within the same database.
+Band, artist and song records must have a nonempty `es_id`, and band IDs must
+be unique. Songs linked to multiple bands are rejected; songs with no album
+link are indexed with an empty band name and reported. SQLite does not contain
+all the fields of enriched Elasticsearch documents, so this cannot recreate
+data such as active years or an artist's birthplace.
+
+To reindex a different SQLite file, back it up first, set `DATABASE_URL` to
+that file for both migrations and the reindex command, and use fresh,
+distinct `ES_*_INDEX` names to avoid mixing data from databases. Ensure the
+file has this project's compatible schema and migration history before running
+`npx prisma migrate deploy`; an existing unmanaged database may need a Prisma
+baseline rather than applying migrations blindly. Build and run
+`npm run search:reindex` again.
+
+## Local administrator
+
+There is no default administrator or password. Register a user with the
+`saveUser` GraphQL mutation, note the returned `Id`, and, with access to the
+same `DATABASE_URL`, run:
+
+```sh
+npm run build
+npm run admin:promote -- <user-id>
+```
+
+Only someone with trusted access to the database and server environment should
+run this command. The user must log in again to receive a token with the new
+role. Tokens currently do not expire, so protect the JWT secret and rotate it
+if a token or secret is compromised.
 
 ## Project structure
 

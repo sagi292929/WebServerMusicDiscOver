@@ -95,12 +95,13 @@ export const albumResolvers = {
             { match_phrase: { name: trimmedName } },
             {
               wildcard: {
-                name: {
+                "name.keyword": {
                   value: `*${escapedName}*`,
                   case_insensitive: true,
                 },
               },
             },
+            { wildcard: { name: { value: `*${escapedName}*`, case_insensitive: true } } },
           ],
           minimum_should_match: 1,
         },
