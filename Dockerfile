@@ -10,7 +10,7 @@ COPY prisma ./prisma
 RUN npm ci
 
 COPY . .
-RUN npm run build
+RUN npx prisma generate && npm run build
 
 FROM node:24-slim AS runtime
 WORKDIR /app

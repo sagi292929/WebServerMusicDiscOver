@@ -26,6 +26,13 @@ function run(args, env) {
   });
 }
 
+test("compiled Prisma client loads as CommonJS", () => {
+  const result = spawnSync(process.execPath, ["-e", 'require("./dist/generated/prisma/client.js")'], {
+    cwd: root, env: baseEnv, encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("startup rejects missing JWT secret and partial Elasticsearch credentials", () => {
   const missing = spawnSync(process.execPath, ["dist/index.js"], {
     cwd: root, env: baseEnv, encoding: "utf8",
