@@ -92,13 +92,55 @@ npx prisma generate
 
 The generated Prisma Client is written to `src/generated/prisma/`. Do not edit it manually.
 
-For a future container setup, set `DATABASE_URL=file:/data/dev.db` for both
-the migration command and the API, and mount persistent writable storage at
-`/data`. Configure `ELASTICSEARCH_NODE` separately as described above; do not
-use container `localhost` for a separate Elasticsearch service. The runtime
-image must retain Prisma CLI, `prisma.config.ts`, the schema and migrations,
-and must run `npm run start:prepared` after Elasticsearch is ready. This
-repository does not yet include a container configuration.
+## Container image
+
+Build the API image with `docker build -t music-discover-api .`. The image
+uses `DATABASE_URL=file:/data/dev.db` for migrations and the API. Mount
+persistent writable storage at `/data`; for a bind mount, ensure the container's
+`node` user can write to it.
+
+Provide `JWT_SECRET` and `ELASTICSEARCH_NODE` at runtime, along with any
+Elasticsearch credentials and index overrides. Container `localhost` refers to
+the API container, not the host or a separate Elasticsearch container. When
+using an Elasticsearch service named `elasticsearch` on the same Docker
+network, set `ELASTICSEARCH_NODE=http://elasticsearch:9200`. Start Elasticsearch
+and wait for it to be ready before starting the API.
+
+The image starts via `npm run start:prepared`: configuration validation,
+migrations and Elasticsearch indexing must succeed before the server listens.
+Prisma CLI and migration files are retained in the runtime image.
+
+## Docker Compose
+
+Install Docker with the Compose plugin. Copy `.env.example` to `.env` if you
+have not already done so, and set a unique `JWT_SECRET` of at least 32 bytes.
+Then run:
+
+```sh
+docker compose up --build -d
+docker compose logs -f api
+```
+
+The API is available at `http://localhost:4000/graphql`, Elasticsearch at
+`http://localhost:9200`, and Kibana at `http://localhost:5601` by default.
+Set `API_HOST_PORT`, `ELASTICSEARCH_HOST_PORT`, or `KIBANA_HOST_PORT` in `.env`
+to change the corresponding host port without changing the container port.
+All published ports bind to the local machine only. Kibana can take additional
+time to start after Elasticsearch is healthy.
+
+Compose runs Elasticsearch and Kibana 9.5.1 to match the 9.x Elasticsearch
+client. Elasticsearch security is disabled in this stack, and the API connects
+without credentials. This is **for local development only**; do not expose this
+stack to an untrusted network. Compose uses its own container-specific database
+and Elasticsearch URLs and does not forward the local `.env` Elasticsearch
+credentials. The four index-name variables and `JWT_SECRET` are forwarded.
+The frontend is maintained separately and is not included in this stack.
+
+SQLite and Elasticsearch data persist in the `sqlite_data` and `es_data`
+named volumes. `docker compose down` stops and removes the containers but
+keeps the volumes. `docker compose down --volumes` permanently deletes both
+volumes and their data. To promote a registered user in the running stack,
+use `docker compose exec api npm run admin:promote -- <user-id>`.
 
 ## Elasticsearch initialization
 
